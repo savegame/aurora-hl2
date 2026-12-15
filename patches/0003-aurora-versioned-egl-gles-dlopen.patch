@@ -1,0 +1,31 @@
+diff --git a/appframework/sdlmgr.cpp b/appframework/sdlmgr.cpp
+index 53ca92d..3b5908c 100644
+--- a/appframework/sdlmgr.cpp
++++ b/appframework/sdlmgr.cpp
+@@ -203,12 +203,10 @@ void *VoidFnPtrLookup_GlMgr(const char *fn, bool &okay, const bool bRequired, vo
+ #if defined ANDROID || defined TOGLES
+ 	// SDL does the right thing, so we never need to use tier0 in this case.
+ 	if( _glGetProcAddress )
+-	{
+ 		retval = _glGetProcAddress(fn);
+ 
+-		if( !retval && l_gles )
+-			retval = dlsym( l_gles, fn );
+-	}
++	if( !retval && l_gles )
++		retval = dlsym( l_gles, fn );
+ 	//printf("CDynamicFunctionOpenGL: SDL_GL_GetProcAddress(\"%s\") returned %p\n", fn, retval);
+ 	if ((retval == NULL) && (fallback != NULL))
+ 	{
+@@ -603,7 +601,11 @@ InitReturnVal_t CSDLMgr::Init()
+ 
+ #ifdef TOGLES
+ 	l_egl = dlopen("libEGL.so", RTLD_LAZY);
++	if( !l_egl )
++		l_egl = dlopen("libEGL.so.1", RTLD_LAZY);
+ 	l_gles = dlopen("libGLESv3.so", RTLD_LAZY);
++	if( !l_gles )
++		l_gles = dlopen("libGLESv2.so.2", RTLD_LAZY);
+ 
+ 	if( l_egl )
+ 	{

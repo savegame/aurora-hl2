@@ -1,0 +1,9 @@
+{
+  "project_url": "https://github.com/nillerusr/source-engine",
+  "sfdk": "/home/sashikknox/AuroraOS/bin/sfdk",
+  "target": "AuroraOS-5.1.3.85-MB2",
+  "mode": "auto",
+  "app_orgname": "ru.sashikknox",
+  "app_appname": "hl2",
+  "app_launcher_name": "Half-Life 2"
+}

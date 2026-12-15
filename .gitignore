@@ -1,0 +1,11 @@
+/task/
+/reports/
+/.tools/
+/.home/
+/.home-legacy/
+/.sysroot-aurora/
+/.build-openal/
+/.build-openal-cmake.log
+/.sfdk/
+/build/
+/RPMS/

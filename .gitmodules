@@ -1,0 +1,9 @@
+[submodule "hl2"]
+	path = hl2
+	url = https://github.com/ValveSoftware/source-sdk-2013.git
+[submodule "source-engine"]
+	path = source-engine
+	url = https://github.com/nillerusr/source-engine.git
+[submodule "libsdl"]
+	path = libsdl
+	url = https://github.com/savegame/SDL.git

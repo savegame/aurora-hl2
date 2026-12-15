@@ -1,0 +1,345 @@
+diff --git a/appframework/sdlmgr.cpp b/appframework/sdlmgr.cpp
+index 3b5908c..d9997a0 100644
+--- a/appframework/sdlmgr.cpp
++++ b/appframework/sdlmgr.cpp
+@@ -6,6 +6,11 @@
+ 
+ #ifdef USE_SDL
+ #include "SDL.h"
++#include <dlfcn.h>
++#ifdef SDL_VIDEO_DRIVER_WAYLAND
++#include <SDL_syswm.h>
++#include <wayland-client.h>
++#endif
+ #include "SDL_opengl.h"
+ #endif
+ 
+@@ -281,6 +286,7 @@ public:
+ 	virtual bool IsWindowFullScreen() { return m_bFullScreen; }
+ 	virtual void MoveWindow( int x, int y );
+ 	virtual void SizeWindow( int width, int tall );
++	void UpdateWindowRotation();
+ 	virtual void PumpWindowsMessageLoop();
+ 		
+ 	virtual void DestroyGameWindow();
+@@ -370,6 +376,7 @@ private:
+ 	int m_renderedWidth;
+ 	int m_rendererHeight;
+ 
++	int m_WindowRotation;	// T56: эффективный поворот окна 0..3
+ 	int m_WindowWidth;
+ 	int m_WindowHeight;
+ 
+@@ -498,6 +505,33 @@ CON_COMMAND( grab_window, "grab/ungrab window." )
+ 	}
+ }
+ 
++ConVar gl_rotation( "gl_rotation", "-1" ); // -1 = auto (по SDL orientation), 0..3 = ручной override
++ConVar gl_rotation_effective( "gl_rotation_effective", "0" ); // T67: фактический поворот для ToGLES/shaderapi
++
++// T56: авто-маппинг по типу панели и SDL orientation (ландшафтная игра)
++static int SDLMgr_ComputeAutoRotation( void )
++{
++	SDL_DisplayOrientation orient = SDL_GetDisplayOrientation( 0 );
++	SDL_DisplayMode mode;
++	bool portraitPanel = false;
++	if ( SDL_GetCurrentDisplayMode( 0, &mode ) == 0 )
++		portraitPanel = mode.h > mode.w;
++
++	int rot = 0;
++	switch ( orient )
++	{
++		case SDL_ORIENTATION_LANDSCAPE:			rot = portraitPanel ? 1 : 0; break;
++		case SDL_ORIENTATION_LANDSCAPE_FLIPPED:	rot = portraitPanel ? 3 : 2; break;
++		case SDL_ORIENTATION_PORTRAIT:			rot = portraitPanel ? 3 : 2; break;
++		case SDL_ORIENTATION_PORTRAIT_FLIPPED:	rot = portraitPanel ? 1 : 0; break;
++		default:
++			Msg( "SDLMgr: UNKNOWN display orientation, rotation fallback 0\n" );
++			rot = 0;
++			break;
++	}
++	return rot;
++}
++
+ CSDLMgr::CSDLMgr()
+ {
+ 	m_Window = NULL;
+@@ -566,6 +600,7 @@ InitReturnVal_t CSDLMgr::Init()
+ 	m_ScreenHeight = 0;
+ 	m_renderedWidth = 0;
+ 	m_rendererHeight = 0;
++	m_WindowRotation = 0;
+ 	m_WindowWidth = 0;
+ 	m_WindowHeight = 0;
+ 	m_pixelFormatAttribCount = 0;
+@@ -798,8 +833,47 @@ bool CSDLMgr::CreateGameWindow( const char *pTitle, bool bWindowed, int width, i
+ 	}
+ }
+ 
++
++// T68: wl_surface_set_buffer_transform — inline в wayland-client.h (прямой вызов, только Wayland)
++static void SDLMgr_ApplyBufferTransform( SDL_Window *window, int rotMode )
++{
++#ifdef SDL_VIDEO_DRIVER_WAYLAND
++	if ( !window ) return;
++	SDL_SysWMinfo info;
++	SDL_VERSION( &info.version );
++	if ( SDL_GetWindowWMInfo( window, &info ) && info.subsystem == SDL_SYSWM_WAYLAND && info.info.wl.surface )
++	{
++		wl_surface_set_buffer_transform( (struct wl_surface *)info.info.wl.surface, rotMode );
++	}
++#endif
++}
++
++void CSDLMgr::UpdateWindowRotation( void )
++{
++	int prev = m_WindowRotation;
++	if ( CommandLine()->FindParm( "-rotate90" ) )
++	{
++		m_WindowRotation = 1; // ручной host-override
++	}
++	else
++	{
++		int manual = gl_rotation.GetInt();
++		if ( manual >= 0 && manual <= 3 )
++			m_WindowRotation = manual;
++		else
++			m_WindowRotation = SDLMgr_ComputeAutoRotation();
++	}
++	gl_rotation_effective.SetValue( m_WindowRotation );
++	if ( prev != m_WindowRotation )
++	{
++		Msg( "SDLMgr: window rotation %d -> %d\n", prev, m_WindowRotation );
++		SDLMgr_ApplyBufferTransform( m_Window, m_WindowRotation );
++	}
++}
++
+ bool CSDLMgr::CreateHiddenGameWindow( const char *pTitle, int width, int height )
+ {
++	UpdateWindowRotation();
+ 	Assert( !m_Window );
+ 	Assert( !m_bFullScreen );
+ 
+@@ -822,7 +896,8 @@ bool CSDLMgr::CreateHiddenGameWindow( const char *pTitle, int width, int height
+ #if defined( DX_TO_GL_ABSTRACTION )
+ 	flags |= SDL_WINDOW_OPENGL;
+ #endif
+-	m_Window = SDL_CreateWindow( pTitle, x, y, width, height, flags );
++	m_Window = SDL_CreateWindow( pTitle, x, y, ( m_WindowRotation == 1 || m_WindowRotation == 3 ) ? height : width, ( m_WindowRotation == 1 || m_WindowRotation == 3 ) ? width : height, flags );
++	SDLMgr_ApplyBufferTransform( m_Window, m_WindowRotation );
+ 
+ 	if (m_Window == NULL)
+ 		Error( "Failed to create SDL window: %s", SDL_GetError() );
+@@ -1566,7 +1641,7 @@ void CSDLMgr::SizeWindow( int width, int tall )
+ 	m_nMouseTargetY = m_WindowHeight / 2;
+ 	m_nWarpDelta = Max( m_WindowHeight / 3, 200 );
+ 
+-	SDL_SetWindowSize( m_Window, width, tall );
++	SDL_SetWindowSize( m_Window, ( !m_bFullScreen && ( m_WindowRotation == 1 || m_WindowRotation == 3 ) ) ? tall : width, ( !m_bFullScreen && ( m_WindowRotation == 1 || m_WindowRotation == 3 ) ) ? width : tall );
+ 
+ #if defined( DX_TO_GL_ABSTRACTION )
+ 	gGL->glViewport(0, 0, (GLsizei) width, (GLsizei) tall);
+@@ -1750,6 +1825,14 @@ void CSDLMgr::PumpWindowsMessageLoop()
+ 	int nEventsProcessed = 0;
+ 	while ( SDL_PollEvent(&event) && nEventsProcessed < 100 )
+ 	{
++		if ( event.type == SDL_DISPLAYEVENT && event.display.event == SDL_DISPLAYEVENT_ORIENTATION )
++		{
++			// авто-режим: только если нет ручных override'ов
++			if ( !CommandLine()->FindParm( "-rotate90" ) && ( gl_rotation.GetInt() < 0 || gl_rotation.GetInt() > 3 ) )
++			{
++				UpdateWindowRotation();
++			}
++		}
+ 		nEventsProcessed++;
+ 
+ 		switch ( event.type )
+diff --git a/appframework/wscript b/appframework/wscript
+index f8ded31..3c1310d 100755
+--- a/appframework/wscript
++++ b/appframework/wscript
+@@ -53,6 +53,9 @@ def build(bld):
+ 	if bld.env.DEST_OS == 'darwin':
+ 		libs += ['FOUNDATION', 'APPKIT', 'IOKIT']
+ 
++	if bld.env.SDL:
++		libs += ['WAYLAND']
++
+ 	bld.stlib(
+ 		source   = source,
+ 		target   = PROJECT_NAME,
+diff --git a/materialsystem/shaderapidx9/shaderdevicedx8.cpp b/materialsystem/shaderapidx9/shaderdevicedx8.cpp
+index d440609..cd9e61e 100644
+--- a/materialsystem/shaderapidx9/shaderdevicedx8.cpp
++++ b/materialsystem/shaderapidx9/shaderdevicedx8.cpp
+@@ -1765,6 +1765,20 @@ void CShaderDeviceDx8::SetPresentParameters( void* hWnd, int nAdapter, const Sha
+ 		m_PresentParameters.BackBufferCount = 1;
+ 	}
+ 
++	// T63: fullscreen portrait panel + поворот 90/270 -> инвертированный backbuffer движка
++	{
++		ConVarRef rotEffRef( "gl_rotation_effective" );
++		int rot = rotEffRef.IsValid() ? ( rotEffRef.GetInt() & 3 ) : 0;
++		if ( ( rot == 1 || rot == 3 ) && m_PresentParameters.BackBufferHeight > m_PresentParameters.BackBufferWidth )
++		{
++			unsigned int t = m_PresentParameters.BackBufferWidth;
++			m_PresentParameters.BackBufferWidth = m_PresentParameters.BackBufferHeight;
++			m_PresentParameters.BackBufferHeight = t;
++			DevMsg( "T63: backbuffer swapped to %dx%d (rotation %d, portrait mode)\n",
++				(int)m_PresentParameters.BackBufferWidth, (int)m_PresentParameters.BackBufferHeight, rot );
++		}
++	}
++
+ 	if ( info.m_nAASamples > 0 && ( m_PresentParameters.SwapEffect == D3DSWAPEFFECT_DISCARD ) )
+ 	{
+ 		D3DMULTISAMPLE_TYPE multiSampleType = ComputeMultisampleType( info.m_nAASamples );
+diff --git a/tier1/convar.cpp b/tier1/convar.cpp
+index ca8e52a..4bb0b7a 100644
+--- a/tier1/convar.cpp
++++ b/tier1/convar.cpp
+@@ -835,7 +835,10 @@ void ConVar::ChangeStringValue( const char *tempVal, float flOldValue )
+ 			m_fnChangeCallback( this, pszOldValue, flOldValue );
+ 		}
+ 
+-		g_pCVar->CallGlobalChangeCallbacks( this, pszOldValue, flOldValue );
++		if ( g_pCVar )
++		{
++			g_pCVar->CallGlobalChangeCallbacks( this, pszOldValue, flOldValue );
++		}
+ 	}
+ 
+ 	stackfree( pszOldValue );
+diff --git a/togles/linuxwin/glmgr.cpp b/togles/linuxwin/glmgr.cpp
+index 302090c..66953c9 100644
+--- a/togles/linuxwin/glmgr.cpp
++++ b/togles/linuxwin/glmgr.cpp
+@@ -2200,6 +2200,88 @@ ConVar glm_literefresh_capslock( "glm_literefresh_capslock", "0" );
+ 
+ extern ConVar gl_blitmode;
+ 
++
++// T54: минимальный opt-in GPU pass поворота Present на 90° (без readback, без нового scene FBO)
++static struct Rot90State_t { bool init; GLuint prog, vao, vbo; } s_rot90 = { false, 0, 0, 0 };
++
++static bool Rot90_Init( void )
++{
++	if ( s_rot90.init ) return s_rot90.prog != 0;
++	s_rot90.init = true;
++	static const char *vs =
++		"#version 300 es\nlayout(location=0) in vec2 aPos;\nlayout(location=1) in vec2 aUV;\nout vec2 vUV;\nvoid main(){ vUV=aUV; gl_Position=vec4(aPos,0.,1.); }\n";
++	static const char *fs =
++		"#version 300 es\nprecision mediump float;\nin vec2 vUV;\nout vec4 o;\nuniform sampler2D s;\nvoid main(){ o=texture(s,vUV); }\n";
++	GLuint v = gGL->glCreateShader( GL_VERTEX_SHADER );
++	GLuint f = gGL->glCreateShader( GL_FRAGMENT_SHADER );
++	gGL->glShaderSource( v, 1, &vs, NULL ); gGL->glCompileShader( v );
++	gGL->glShaderSource( f, 1, &fs, NULL ); gGL->glCompileShader( f );
++	s_rot90.prog = gGL->glCreateProgram();
++	gGL->glAttachShader( s_rot90.prog, v ); gGL->glAttachShader( s_rot90.prog, f );
++	gGL->glLinkProgram( s_rot90.prog );
++	gGL->glDeleteShader( v ); gGL->glDeleteShader( f );
++	GLint ok = 0; gGL->glGetProgramiv( s_rot90.prog, GL_LINK_STATUS, &ok );
++	if ( !ok ) { gGL->glDeleteProgram( s_rot90.prog ); s_rot90.prog = 0; return false; }
++	gGL->glGenVertexArrays( 1, &s_rot90.vao );
++	gGL->glGenBuffers( 1, &s_rot90.vbo );
++	gGL->glUseProgram( s_rot90.prog );
++	gGL->glUniform1i( gGL->glGetUniformLocation( s_rot90.prog, "s" ), 0 );
++	gGL->glUseProgram( 0 );
++	return true;
++}
++
++static void Rot90_Draw( GLuint texName, int mode, int vpX, int vpY, int vpW, int vpH )
++{
++	static const float pos[8] = { -1.f,-1.f, 1.f,-1.f, -1.f,1.f, 1.f,1.f };
++	static const float uvTab[3][8] = {
++	{ 1.f,1.f, 1.f,0.f, 0.f,1.f, 0.f,0.f },	// 90
++	{ 1.f,0.f, 0.f,0.f, 1.f,1.f, 0.f,1.f },	// 180
++	{ 0.f,0.f, 0.f,1.f, 1.f,0.f, 1.f,1.f } };	// 270
++	float vd[16];
++	for ( int i = 0; i < 4; i++ ) { vd[i*4]=pos[i*2]; vd[i*4+1]=pos[i*2+1]; vd[i*4+2]=uvTab[3-mode][i*2]; vd[i*4+3]=uvTab[3-mode][i*2+1]; }
++
++	GLint oldProg=0, oldVp[4]={0,0,0,0}, oldBuf=0, oldVao=0, oldTex=0, oldActive=0;
++	GLboolean oldDepth=0, oldCull=0, oldBlend=0, oldSciss=0, oldDMask=0;
++	gGL->glGetIntegerv( GL_CURRENT_PROGRAM, &oldProg );
++	gGL->glGetIntegerv( GL_VIEWPORT, oldVp );
++	gGL->glGetIntegerv( GL_ARRAY_BUFFER_BINDING, &oldBuf );
++	gGL->glGetIntegerv( GL_VERTEX_ARRAY_BINDING, &oldVao );
++	gGL->glGetIntegerv( GL_ACTIVE_TEXTURE, &oldActive );
++	gGL->glActiveTexture( GL_TEXTURE0 );
++	gGL->glGetIntegerv( GL_TEXTURE_BINDING_2D, &oldTex );
++	oldDepth = gGL->glIsEnabled( GL_DEPTH_TEST );
++	oldCull  = gGL->glIsEnabled( GL_CULL_FACE );
++	oldBlend = gGL->glIsEnabled( GL_BLEND );
++	oldSciss = gGL->glIsEnabled( GL_SCISSOR_TEST );
++	gGL->glGetBooleanv( GL_DEPTH_WRITEMASK, &oldDMask );
++	gGL->glDisable( GL_DEPTH_TEST ); gGL->glDisable( GL_CULL_FACE );
++	gGL->glDisable( GL_BLEND ); gGL->glDisable( GL_SCISSOR_TEST );
++	gGL->glDepthMask( GL_FALSE );
++
++	gGL->glViewport( vpX, vpY, vpW, vpH );
++	gGL->glUseProgram( s_rot90.prog );
++	gGL->glBindVertexArray( s_rot90.vao );
++	gGL->glBindBuffer( GL_ARRAY_BUFFER, s_rot90.vbo );
++	gGL->glBufferData( GL_ARRAY_BUFFER, sizeof(vd), vd, GL_STREAM_DRAW );
++	gGL->glEnableVertexAttribArray( 0 ); gGL->glEnableVertexAttribArray( 1 );
++	gGL->glVertexAttribPointer( 0, 2, GL_FLOAT, GL_FALSE, 16, (void*)0 );
++	gGL->glVertexAttribPointer( 1, 2, GL_FLOAT, GL_FALSE, 16, (void*)8 );
++	gGL->glBindTexture( GL_TEXTURE_2D, texName );
++	gGL->glDrawArrays( GL_TRIANGLE_STRIP, 0, 4 );
++
++	gGL->glBindTexture( GL_TEXTURE_2D, oldTex );
++	gGL->glActiveTexture( oldActive );
++	gGL->glUseProgram( oldProg );
++	gGL->glBindBuffer( GL_ARRAY_BUFFER, oldBuf );
++	gGL->glBindVertexArray( oldVao );
++	gGL->glViewport( oldVp[0], oldVp[1], oldVp[2], oldVp[3] );
++	if ( oldDepth ) gGL->glEnable( GL_DEPTH_TEST ); else gGL->glDisable( GL_DEPTH_TEST );
++	if ( oldCull ) gGL->glEnable( GL_CULL_FACE ); else gGL->glDisable( GL_CULL_FACE );
++	if ( oldBlend ) gGL->glEnable( GL_BLEND ); else gGL->glDisable( GL_BLEND );
++	if ( oldSciss ) gGL->glEnable( GL_SCISSOR_TEST ); else gGL->glDisable( GL_SCISSOR_TEST );
++	gGL->glDepthMask( oldDMask );
++}
++
+ void GLMContext::Present( CGLMTex *tex )
+ {
+ 	GLM_FUNC;
+@@ -2281,9 +2363,27 @@ void GLMContext::Present( CGLMTex *tex )
+ 				// do not ask for LINEAR if blit is unscaled
+ 				// NULL means targeting GL_BACK.  Blit2 will break it down into two steps if needed, and will handle resolve, scale, flip.
+ 				bool blitScales	=	(showparams.m_width != static_cast<int>(dstWidth)) || (showparams.m_height != static_cast<int>(dstHeight));
+-				Blit2(	tex, &srcRect, 0,0,
++				ConVarRef rotEffRef( "gl_rotation_effective" );
++				int rotMode = rotEffRef.IsValid() ? ( rotEffRef.GetInt() & 3 ) : 0;
++				if ( rotMode != 0 && Rot90_Init() )
++				{
++					// повёрнутая картинка -> letterbox в dstWidth x dstHeight
++					int imgW = ( rotMode == 1 || rotMode == 3 ) ? showparams.m_height : showparams.m_width;
++					int imgH = ( rotMode == 1 || rotMode == 3 ) ? showparams.m_width : showparams.m_height;
++					float sc = ( (float)dstWidth / (float)imgW < (float)dstHeight / (float)imgH )
++						? (float)dstWidth / (float)imgW : (float)dstHeight / (float)imgH;
++					int vpW = (int)( imgW * sc ), vpH = (int)( imgH * sc );
++					static int s_rotOnce = 0;
++					if ( !s_rotOnce ) { s_rotOnce = 1; fprintf( stderr, "[ROT90] mode=%d vp=%d,%d %dx%d\n", rotMode, ((int)dstWidth-vpW)/2, ((int)dstHeight-vpH)/2, vpW, vpH ); }
++					BindFBOToCtx( NULL, GL_FRAMEBUFFER );
++					Rot90_Draw( tex->m_texName, rotMode, ((int)dstWidth-vpW)/2, ((int)dstHeight-vpH)/2, vpW, vpH );
++				}
++				else
++				{
++					Blit2(	tex, &srcRect, 0,0,
+ 								NULL, &dstRect, 0,0,
+ 								blitScales ? GL_LINEAR : GL_NEAREST );
++				}
+ 
+ 				// we set showparams.m_noBlit, and just let CocoaMgr handle the swap (flushbuffer / page flip)
+ 				showparams.m_noBlit = true;
+diff --git a/wscript b/wscript
+index 16f2263..7d83aae 100644
+--- a/wscript
++++ b/wscript
+@@ -387,6 +387,7 @@ def check_deps(conf):
+ 		if conf.env.DEST_OS != 'win32':
+ 			if conf.options.SDL:
+ 				conf.check_cfg(package='sdl2', uselib_store='SDL2', args=['--cflags', '--libs'])
++				conf.check_cfg(package='wayland-client', uselib_store='WAYLAND', args=['--cflags', '--libs'])
+ 			if conf.options.DEDICATED:
+ 				conf.check_cfg(package='libedit', uselib_store='EDIT', args=['--cflags', '--libs'])
+ 			else:

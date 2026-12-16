@@ -4,7 +4,7 @@
 
 Name:       %{_app_orgname}.%{_app_appname}
 Summary:    Half-Life 2 (unofficial source-engine port, ToGLES)
-Release:    69
+Release:    70
 Version:    0.1
 Group:      Amusements/Games
 License:    LicenseRef-NonCommercial
@@ -17,6 +17,7 @@ BuildRequires: python3-base
 BuildRequires: rsync
 BuildRequires: patchelf
 BuildRequires: pkgconfig(sdl2)
+BuildRequires: pkgconfig(dbus-1)
 BuildRequires: pkgconfig(wayland-client)
 BuildRequires: pkgconfig(wayland-cursor)
 BuildRequires: pkgconfig(wayland-egl)

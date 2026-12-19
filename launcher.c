@@ -77,7 +77,7 @@ int main(int argc, char **argv)
 	char tmp[PATH_MAX], shim[PATH_MAX], pathbuf[PATH_MAX];
 	char runtimebuf[64];
 	const char *ld;
-	char *newargv[18 + 1];
+	char *newargv[6 + 9 + 1];
 	int i;
 
 	if (!home) {
@@ -158,13 +158,11 @@ int main(int argc, char **argv)
 	newargv[1] = "-game";
 	newargv[2] = "hl2";
 	newargv[3] = "-novid";
-	newargv[4] = "+mat_supportflashlight";
-	newargv[5] = "0";
-	newargv[6] = "+touch_enable";
-	newargv[7] = "1";
+	newargv[4] = "+touch_enable";
+	newargv[5] = "1";
 	for (i = 1; i < argc && i < 10; i++)
-		newargv[7 + i] = argv[i];
-	newargv[7 + i] = NULL;
+		newargv[5 + i] = argv[i];
+	newargv[5 + i] = NULL;
 
 	execv(HL2_LIBEXEC_DIR "/hl2_launcher", newargv);
 	fprintf(stderr, "hl2: exec %s/hl2_launcher: %s\n", HL2_LIBEXEC_DIR, strerror(errno));

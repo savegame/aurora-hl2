@@ -4,7 +4,7 @@
 
 Name:       %{_app_orgname}.%{_app_appname}
 Summary:    Half-Life 2 (unofficial source-engine port, ToGLES)
-Release:    70
+Release:    74
 Version:    0.1
 Group:      Amusements/Games
 License:    LicenseRef-NonCommercial

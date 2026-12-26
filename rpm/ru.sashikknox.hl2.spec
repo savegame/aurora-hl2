@@ -85,6 +85,11 @@ export PATH="$ROOT/build/pybin:$PATH"
 export WAF_NO_PREFORK=1
 export CFLAGS="${CFLAGS:-} -DEGL_NO_X11 -DHL2_AURORA=1"
 export CXXFLAGS="${CXXFLAGS:-} -DEGL_NO_X11 -DHL2_AURORA=1"
+%ifarch x86_64
+# Hide glibc's libmvec declarations while retaining Waf's compiler optimizations.
+export CFLAGS="$CFLAGS -U__FAST_MATH__"
+export CXXFLAGS="$CXXFLAGS -U__FAST_MATH__"
+%endif
 cd "$SRC" || exit 1
 python3 ./waf configure -T release --disable-warns --togles --skip-sdl2-sanity-check \
     --out="$ROOT/build/%{_arch}/engine"

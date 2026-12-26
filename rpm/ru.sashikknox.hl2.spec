@@ -93,7 +93,8 @@ python3 ./waf build -j2
 # C launcher wrapper (главный ELF-бинарь пакета)
 gcc -O2 -fPIE -pie -o "$ROOT/build/%{_arch}/hl2-wrapper" "$ROOT/launcher.c" \
     -DHL2_SHARE_DIR=\"%{_datadir}/%{name}\" \
-    -DHL2_LIBEXEC_DIR=\"%{_libexecdir}/%{name}\"
+    -DHL2_LIBEXEC_DIR=\"%{_libexecdir}/%{name}\" \
+    -DHL2_SYSTEM_LIBDIR=\"%{_libdir}\"
 
 %install
 d=$(pwd)

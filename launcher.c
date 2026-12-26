@@ -14,6 +14,14 @@
 #error "HL2_LIBEXEC_DIR is not defined"
 #endif
 
+#ifndef HL2_SYSTEM_LIBDIR
+#if defined(__LP64__)
+#define HL2_SYSTEM_LIBDIR "/usr/lib64"
+#else
+#define HL2_SYSTEM_LIBDIR "/usr/lib"
+#endif
+#endif
+
 static int mkdir_p(const char *path)
 {
 	char buf[PATH_MAX];
@@ -129,7 +137,7 @@ int main(int argc, char **argv)
 		return 1;
 
 	snprintf(pathbuf, sizeof(pathbuf), "%s/libGLESv3.so", shim);
-	if (symlink_if_missing("/usr/lib64/libGLESv2.so.2", pathbuf, 0) != 0)
+	if (symlink_if_missing(HL2_SYSTEM_LIBDIR "/libGLESv2.so.2", pathbuf, 0) != 0)
 		return 1;
 
 	snprintf(pathbuf, sizeof(pathbuf), "%s/bin", data);
